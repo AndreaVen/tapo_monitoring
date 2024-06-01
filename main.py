@@ -29,16 +29,15 @@ def index():
     instant_pot.handshake()
     instant_pot.login()
 
-    hub=pc_hub.getEnergyUsage()["current_power"]/1000
+    hub=get_power(pc_hub)
+    livingroom_AC_power=get_power(livingroom_AC)
+    hot_pot_power=get_power(instant_pot)
+    blanket_power=get_power(blanket)
+    oven_power=get_power(oven)
+    bedroom_AC_power=get_power(bedroom_AC)
+    main_fridge_power=get_power(main_fridge)
+    washing_machine_power=get_power(whashing_machine)
 
-    livingroom_AC_power=livingroom_AC.getEnergyUsage()["current_power"]/1000
-
-    hot_pot_power=instant_pot.getEnergyUsage()["current_power"]/1000
-    blanket_power=blanket.getEnergyUsage()["current_power"]/1000
-    oven_power=oven.getEnergyUsage()["current_power"]/1000
-    bedroom_AC_power=bedroom_AC.getEnergyUsage()["current_power"]/1000
-    main_fridge_power=main_fridge.getEnergyUsage()["current_power"]/1000
-    washing_machine_power=whashing_machine.getEnergyUsage()["current_power"]/1000
 
     total_power=calculate_total_power([hot_pot_power,hub,blanket_power,oven_power,bedroom_AC_power,livingroom_AC_power,washing_machine_power,main_fridge_power])
 
@@ -57,6 +56,12 @@ def calculate_total_power(sensors):
     total=str(round(total, 2))
     return total
 
+def get_power(device):
+    try:
+        power=device.getEnergyUsage()["current_power"]/1000
+        return power
+    except:
+        return 0
 
 
 if __name__ == "__main__":

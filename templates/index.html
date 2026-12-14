@@ -1,18 +1,35 @@
-<html>
-<body style="background-color:#fcc203">
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="{{ refresh }}">
+<title>Tapo power monitor</title>
+<style>
+  body { background-color: #fcc203; font-family: sans-serif; }
+  .error { color: #8a0000; }
+  small { font-weight: normal; }
+</style>
+</head>
+<body>
 
+<h1><mark>Total Power: {{ total }} W</mark></h1>
+{% if failed %}
+<p class="error">Prese che non hanno risposto: {{ failed }} (escluse dal totale).</p>
+{% endif %}
+{% if not configured %}
+<p class="error">Nessuna presa configurata: imposta la variabile TAPO_DEVICES.</p>
+{% endif %}
 
-<h1><mark>Total Power: {{tot_pot}}</mark></h1>
+{% for r in readings %}
+  {% if r.power is not none %}
+<h1>{{ r.name }}: {{ r.power }} W</h1>
+  {% else %}
+<h1 class="error">{{ r.name }}: {{ r.error }} <small>({{ r.host }})</small></h1>
+  {% endif %}
+{% endfor %}
 
-<h1>Instant pot: {{hot_pot_value}}</h1>
-<h1>Blanket: {{blanket}}</h1>
-<h1>Washing machine: {{washing_machine}}</h1>
-<h1>Fridge: {{fridge}}</h1>
-<h1>Oven: {{oven}}</h1>
-<h1>PC hub: {{pc_hub}}</h1>
-<h1>Living room AC: {{livingroom_ac}}</h1>
-<h1>Bedroom AC: {{bedroom_ac}}</h1>
-
+<p>Ultima lettura: {{ updated }}</p>
 
 </body>
 </html>

@@ -1,14 +1,14 @@
-FROM python:3
+FROM python:3.12-slim
 
 WORKDIR /app
 
 COPY requirements.txt .
-COPY ./templates/index.html .
-COPY main.py .
-
-
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY main.py .
+COPY templates/ templates/
 
-CMD [ "python", "./main.py" ]
+EXPOSE 5000
+
+# Un solo worker: ogni worker avvierebbe un proprio lettore e le prese rifiutano login contemporanei.
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "4", "main:app"]

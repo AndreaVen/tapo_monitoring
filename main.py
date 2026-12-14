@@ -16,11 +16,11 @@ import logging
 import os
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 
 from dotenv import load_dotenv
-from flask import Flask, render_template
+from flask import Flask, jsonify, render_template
 from tapo import ApiClient
 
 load_dotenv()
@@ -125,20 +125,29 @@ if DEVICES:
     poller.start()
 
 
+def current_state() -> dict:
+    """Ultima lettura di tutte le prese, nel formato usato dalla pagina e da /api/readings."""
+    readings, updated = poller.snapshot() if poller else ([], None)
+    return {
+        "configured": poller is not None,
+        "total": sum(r.power for r in readings if r.power is not None),
+        "failed": sum(1 for r in readings if r.power is None),
+        "updated": updated.strftime("%H:%M:%S") if updated else None,
+        # età calcolata qui, così l'orologio del browser non conta
+        "age_s": round((datetime.now() - updated).total_seconds()) if updated else None,
+        "interval_s": POLL_INTERVAL,
+        "readings": [asdict(r) for r in readings],
+    }
+
+
 @app.route("/")
 def index():
-    readings, updated = poller.snapshot() if poller else ([], None)
-    total = sum(r.power for r in readings if r.power is not None)
-    failed = sum(1 for r in readings if r.power is None)
-    return render_template(
-        "index.html",
-        readings=readings,
-        total=total,
-        failed=failed,
-        configured=poller is not None,
-        updated=updated.strftime("%d/%m/%Y %H:%M:%S") if updated else "in corso...",
-        refresh=max(5, int(POLL_INTERVAL)),
-    )
+    return render_template("index.html", state=current_state())
+
+
+@app.route("/api/readings")
+def api_readings():
+    return jsonify(current_state())
 
 
 if __name__ == "__main__":

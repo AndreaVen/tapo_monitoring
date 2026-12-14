@@ -3,33 +3,363 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="{{ refresh }}">
-<title>Tapo power monitor</title>
+<meta name="color-scheme" content="light dark">
+<title>{{ state.total }} W · Consumo elettrico</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23257de0'/%3E%3Cpath d='M13 4 7 13.5h4.5L10.5 20l6-9.5H12z' fill='white'/%3E%3C/svg%3E">
 <style>
-  body { background-color: #fcc203; font-family: sans-serif; }
-  .error { color: #8a0000; }
-  small { font-weight: normal; }
+  :root {
+    color-scheme: light;
+    --page: #f4f5f7;
+    --surface: #ffffff;
+    --ink: #191919;
+    --ink-2: #666666;
+    --hairline: #e7e7e7;
+    --border: rgba(11, 11, 11, 0.08);
+    --shadow: 0 1px 2px rgba(11, 11, 11, 0.04), 0 8px 24px rgba(11, 11, 11, 0.05);
+    --bar: #257de0;
+    --track: #e6f0fc;
+    --accent-soft: #eef5fd;
+    --good: #0aac23;
+    --warning: #fbb315;
+    --serious: #f18a59;
+    --critical: #dc3c3d;
+    --alert-bg: #fff7e3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b;
+      --surface: #191919;
+      --ink: #efefef;
+      --ink-2: #9c9c9c;
+      --hairline: #303030;
+      --border: rgba(255, 255, 255, 0.08);
+      --shadow: none;
+      --bar: #338ced;
+      --track: #1a2a40;
+      --accent-soft: #121b28;
+      --alert-bg: #2a2310;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { max-width: 760px; margin: 0 auto; padding: 28px 20px 40px; }
+
+  /* Intestazione */
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; white-space: nowrap; }
+  .brand-mark {
+    width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
+    background: var(--bar); color: #fff;
+  }
+  .live {
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
+    border-radius: 999px; background: var(--surface); border: 1px solid var(--border);
+    color: var(--ink-2); font-size: 13px; white-space: nowrap;
+  }
+  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); flex: none; }
+  .live[data-state="ok"] .live-dot { background: var(--good); animation: pulse 2s infinite; }
+  .live[data-state="stale"] .live-dot { background: var(--warning); }
+  .live[data-state="down"] .live-dot { background: var(--critical); }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(10, 172, 35, 0.45); }
+    70% { box-shadow: 0 0 0 7px rgba(10, 172, 35, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(10, 172, 35, 0); }
+  }
+
+  /* Schede */
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    box-shadow: var(--shadow); padding: 24px;
+  }
+  .card + .card, .alert + .card, .card + .alert { margin-top: 16px; }
+  .label { color: var(--ink-2); font-size: 14px; font-weight: 500; }
+
+  /* Numero principale */
+  .hero { position: relative; overflow: hidden; }
+  .hero::after {
+    content: ""; position: absolute; right: -60px; top: -60px; width: 220px; height: 220px;
+    border-radius: 50%; background: var(--accent-soft); pointer-events: none;
+  }
+  .hero > * { position: relative; z-index: 1; }
+  .hero-value { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 4px; }
+  .hero-value .num { font-size: clamp(56px, 13vw, 84px); font-weight: 650; letter-spacing: -0.03em; line-height: 1; }
+  .hero-value .unit { font-size: 24px; font-weight: 500; color: var(--ink-2); }
+  .sub { color: var(--ink-2); font-size: 14px; }
+
+  /* Avviso */
+  .alert {
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 12px;
+    background: var(--alert-bg); border: 1px solid var(--border); font-size: 14px;
+  }
+  .alert svg { color: var(--warning); flex: none; }
+  .alert[hidden] { display: none; }
+
+  /* Lista delle prese */
+  .card-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .card-title { margin: 0; font-size: 16px; font-weight: 600; }
+  .meters { list-style: none; margin: 0; padding: 0; transition: opacity 0.3s; }
+  .meters.is-stale { opacity: 0.55; }
+  .row {
+    display: grid; grid-template-columns: minmax(9rem, 13rem) 1fr 5.5rem; align-items: center;
+    gap: 16px; padding: 12px 8px; margin: 0 -8px; border-radius: 10px; outline: none;
+  }
+  .row + .row { border-top: 1px solid var(--hairline); }
+  .row:hover, .row:focus-visible { background: var(--page); }
+  .row:focus-visible { box-shadow: 0 0 0 2px var(--bar); }
+  .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .host { display: block; color: var(--ink-2); font-size: 12px; font-weight: 400; }
+  .track { height: 10px; border-radius: 4px; background: var(--track); overflow: hidden; }
+  .fill {
+    display: block; height: 100%; width: 0; background: var(--bar);
+    border-radius: 0 4px 4px 0; transition: width 0.6s ease;
+  }
+  .value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .value small { color: var(--ink-2); font-weight: 500; font-size: 13px; margin-left: 3px; }
+  .value.none { color: var(--ink-2); font-weight: 400; }
+  .status { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 14px; }
+  .status svg { flex: none; }
+  .status[data-kind="offline"] svg, .status[data-kind="error"] svg { color: var(--serious); }
+  .status[data-kind="auth"] svg { color: var(--critical); }
+
+  .empty { padding: 24px 0 8px; color: var(--ink-2); text-align: center; }
+  .empty code { background: var(--page); padding: 2px 6px; border-radius: 6px; color: var(--ink); }
+
+  .foot { margin-top: 18px; text-align: center; color: var(--ink-2); font-size: 13px; }
+
+  /* Tooltip */
+  .tip {
+    position: fixed; z-index: 10; pointer-events: none; padding: 8px 10px; border-radius: 8px;
+    background: var(--ink); color: var(--surface); font-size: 13px; line-height: 1.35;
+    transform: translate(-50%, calc(-100% - 8px)); white-space: nowrap;
+  }
+  .tip[hidden] { display: none; }
+  .tip b { font-weight: 600; }
+
+  @media (max-width: 560px) {
+    .app { padding: 18px 14px 32px; }
+    .card { padding: 18px; }
+    .row { grid-template-columns: 1fr auto; grid-template-areas: "name value" "bar bar"; gap: 8px 12px; }
+    .row .name { grid-area: name; }
+    .row .value { grid-area: value; }
+    .row .track, .row .status { grid-area: bar; }
+    .live { padding: 5px 10px; }
+    .live[data-state="ok"] .live-prefix { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fill { transition: none; }
+    .live[data-state="ok"] .live-dot { animation: none; }
+  }
 </style>
 </head>
 <body>
+<main class="app">
+  <header class="top">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24"><path d="M13 3 6 13.5h5L10 21l7-10.5h-5z" fill="currentColor"/></svg>
+      </span>
+      Consumo elettrico
+    </div>
+    <div class="live" id="live" data-state="pending" role="status" aria-live="polite">
+      <span class="live-dot"></span><span><span class="live-prefix" id="live-prefix"></span><span id="live-text">Prima lettura in corso…</span></span>
+    </div>
+  </header>
 
-<h1><mark>Total Power: {{ total }} W</mark></h1>
-{% if failed %}
-<p class="error">Prese che non hanno risposto: {{ failed }} (escluse dal totale).</p>
-{% endif %}
-{% if not configured %}
-<p class="error">Nessuna presa configurata: imposta la variabile TAPO_DEVICES.</p>
-{% endif %}
+  <section class="card hero" aria-labelledby="total-label">
+    <div class="label" id="total-label">Consumo totale</div>
+    <div class="hero-value"><span class="num" id="total">{{ state.total }}</span><span class="unit">W</span></div>
+    <div class="sub" id="summary"></div>
+  </section>
 
-{% for r in readings %}
-  {% if r.power is not none %}
-<h1>{{ r.name }}: {{ r.power }} W</h1>
-  {% else %}
-<h1 class="error">{{ r.name }}: {{ r.error }} <small>({{ r.host }})</small></h1>
-  {% endif %}
-{% endfor %}
+  <div class="alert" id="alert" role="status" hidden>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+    <span id="alert-text"></span>
+  </div>
 
-<p>Ultima lettura: {{ updated }}</p>
+  <section class="card" aria-labelledby="list-title">
+    <div class="card-head">
+      <h2 class="card-title" id="list-title">Prese</h2>
+      <span class="label" id="list-count"></span>
+    </div>
+    <ul class="meters" id="list"></ul>
+    <div class="empty" id="empty" hidden>
+      Nessuna presa configurata: imposta <code>TAPO_DEVICES</code> nel file <code>.env</code>.
+    </div>
+  </section>
 
+  <p class="foot" id="foot"></p>
+</main>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
+
+<script id="initial-state" type="application/json">{{ state|tojson }}</script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = new Intl.NumberFormat("it-IT");
+  const pct = new Intl.NumberFormat("it-IT", { style: "percent", maximumFractionDigits: 1 });
+
+  const ICONS = {
+    offline: '<path d="M2 2l20 20"/><path d="M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-2.3-1.7M1.4 9a15 15 0 0 1 4.3-2.6M22.6 9A15 15 0 0 0 10.7 5M12 20h.01"/>',
+    auth: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    error: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
+    pending: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  };
+  const STATUS_TEXT = { offline: "Non raggiungibile", error: "Errore di lettura", pending: "In attesa" };
+
+  const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+  function errorKind(msg) {
+    if (msg.startsWith("in attesa")) return "pending";
+    if (msg.startsWith("login")) return "auth";
+    if (msg.startsWith("non raggiungibile")) return "offline";
+    return "error";
+  }
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
+  function icon(kind) {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const attrs = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+      "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" };
+    for (const [k, v] of Object.entries(attrs)) s.setAttribute(k, v);
+    s.innerHTML = ICONS[kind];
+    return s;
+  }
+
+  // Larghezze delle barre della lettura precedente, per animare dal valore vecchio al nuovo.
+  let lastWidths = {};
+
+  function renderRow(r, max, total) {
+    const li = el("li", "row");
+    li.tabIndex = 0;
+    const name = el("span", "name", r.name);
+    name.title = r.name;
+    li.append(name);
+
+    if (r.power != null) {
+      const track = el("span", "track");
+      const fill = el("span", "fill");
+      const width = max > 0 ? (r.power / max) * 100 : 0;
+      fill.style.width = (lastWidths[r.host] ?? 0) + "%";
+      requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = width + "%"; }));
+      lastWidths[r.host] = width;
+      track.append(fill);
+      const value = el("span", "value", fmt.format(r.power));
+      value.append(el("small", null, "W"));
+      li.append(track, value);
+      const share = total > 0 ? pct.format(r.power / total) : "–";
+      li.dataset.tip = `<b>${escapeHtml(r.name)}</b><br>${fmt.format(r.power)} W · ${share} del totale`;
+      li.setAttribute("aria-label", `${r.name}: ${fmt.format(r.power)} watt, ${share} del totale`);
+    } else {
+      const kind = errorKind(r.error || "");
+      name.append(el("span", "host", r.host));
+      const status = el("span", "status");
+      status.dataset.kind = kind;
+      status.append(icon(kind), document.createTextNode(kind === "auth" ? capitalize(r.error) : STATUS_TEXT[kind]));
+      li.append(status, el("span", "value none", "—"));
+      li.dataset.tip = `<b>${escapeHtml(r.name)}</b><br>${escapeHtml(r.host)} · ${escapeHtml(r.error || "")}`;
+      li.setAttribute("aria-label", `${r.name}: ${r.error}`);
+      delete lastWidths[r.host];
+    }
+    return li;
+  }
+
+  function render(state) {
+    const ok = state.readings.filter((r) => r.power != null);
+    const max = Math.max(0, ...ok.map((r) => r.power));
+    const n = state.readings.length;
+
+    $("total").textContent = state.configured && state.updated ? fmt.format(state.total) : "—";
+    document.title = (state.updated ? `${fmt.format(state.total)} W · ` : "") + "Consumo elettrico";
+    $("summary").textContent = !state.configured ? "Nessuna presa configurata"
+      : `${ok.length} di ${n} ${n === 1 ? "presa" : "prese"} ${ok.length === 1 ? "risponde" : "rispondono"}`;
+    $("list-count").textContent = state.configured ? `${n} in totale` : "";
+
+    const pending = state.readings.filter((r) => r.power == null && (r.error || "").startsWith("in attesa")).length;
+    const failed = state.failed - pending;
+    $("alert").hidden = failed <= 0;
+    $("alert-text").textContent = failed === 1
+      ? "1 presa non risponde: è esclusa dal totale."
+      : `${failed} prese non rispondono: sono escluse dal totale.`;
+
+    const list = $("list");
+    const focused = [...list.children].indexOf(document.activeElement);  // non perdere il focus da tastiera
+    list.replaceChildren(...state.readings.map((r) => renderRow(r, max, state.total)));
+    if (focused >= 0) list.children[focused]?.focus({ preventScroll: true });
+    $("empty").hidden = state.configured;
+    $("foot").textContent = state.configured ? `Lettura automatica ogni ${Math.round(state.interval_s)} secondi` : "";
+    setLive(state);
+  }
+
+  function setLive(state) {
+    const live = $("live");
+    const list = $("list");
+    list.classList.remove("is-stale");
+    if (!state.configured) return setLiveText("pending", "", "Non configurato");
+    if (!state.updated) return setLiveText("pending", "", "Prima lettura in corso…");
+    const stale = state.age_s > Math.max(3 * state.interval_s, 60);
+    setLiveText(stale ? "stale" : "ok", stale ? "Dati fermi alle " : "Aggiornato alle ", state.updated);
+    list.classList.toggle("is-stale", stale);
+  }
+
+  // Su schermi stretti il prefisso "Aggiornato alle" sparisce e resta solo l'orario.
+  function setLiveText(stateName, prefix, text) {
+    $("live").dataset.state = stateName;
+    $("live-prefix").textContent = prefix;
+    $("live-text").textContent = text;
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch("api/readings", { cache: "no-store" });
+      if (!res.ok) throw new Error(res.status);
+      render(await res.json());
+    } catch {
+      // Tiene a schermo l'ultima lettura, attenuata, e segnala il problema.
+      setLiveText("down", "", "Server non raggiungibile");
+      $("list").classList.add("is-stale");
+    }
+  }
+
+  // Tooltip al passaggio del mouse e con il focus da tastiera
+  const tip = $("tip");
+  const list = $("list");
+  function showTip(row, x) {
+    if (!row || !row.dataset.tip) return hideTip();
+    tip.innerHTML = row.dataset.tip;
+    tip.hidden = false;
+    const half = tip.offsetWidth / 2 + 8;
+    tip.style.left = Math.min(Math.max(x, half), innerWidth - half) + "px";
+    tip.style.top = row.getBoundingClientRect().top + "px";
+  }
+  function hideTip() { tip.hidden = true; }
+  list.addEventListener("pointermove", (e) => showTip(e.target.closest(".row"), e.clientX));
+  list.addEventListener("pointerleave", hideTip);
+  list.addEventListener("focusin", (e) => { const r = e.target.getBoundingClientRect(); showTip(e.target, r.left + r.width / 2); });
+  list.addEventListener("focusout", hideTip);
+  addEventListener("scroll", hideTip, { passive: true });
+
+  const initial = JSON.parse($("initial-state").textContent);
+  render(initial);
+  const every = Math.max(5, Math.min(initial.interval_s || 15, 30)) * 1000;
+  setInterval(refresh, every);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+})();
+</script>
 </body>
 </html>
